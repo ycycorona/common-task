@@ -75,6 +75,38 @@ oci compute instance list -c <tenancy-ocid> --all --output table \
 oci os bucket list -ns axh5gtcz4wbl -c <tenancy-ocid> --output table
 ```
 
+## 引导卷滚动备份（2026-11-28，`boot-backup.sh`）
+
+`free-arm` 200 GB 引导卷每周一份 INCREMENTAL 备份、滚动保留 2 份：先用**实例主体**建备份并等
+`AVAILABLE`，成功后才按 `time-created` 从旧到新删除**该卷**旧的 `AVAILABLE` 备份到 `KEEP`。
+免费额度按「个数」给 5 个卷备份（boot+block 合计、home region），2 份为 0 成本（口径见下节）。
+
+```sh
+oci/boot-backup.sh --self-test                                    # 不碰 OCI：校验参数与保留排序
+oci/boot-backup.sh --compartment <tenancy-ocid> --boot-volume <boot-volume-ocid>   # 默认 KEEP=2
+# 也可用环境变量：OCI_BACKUP_COMPARTMENT / OCI_BACKUP_BOOT_VOLUME / KEEP / OCI_BACKUP_STATE_DIR / OCI_BACKUP_MAX_WAIT
+```
+
+- **OCID 不进仓库**：compartment（本机就是 tenancy）与引导卷 OCID 每次由参数或环境变量给，缺任一项退出 2；
+  凭据固定 `OCI_CLI_AUTH=instance_principal`（IMDS，不用 60 分钟就过期的会话 token）。
+- **先建后删**：新份到 `AVAILABLE` 之后才删旧；`CREATING`/`REQUEST_RECEIVED`/`FAULTY` 既不计入保留位、
+  也永不删除（OCI 在备份进行中也不允许删卷）。任何失败都不删旧份、不写 marker。
+- **幂等与并发**：`flock -n` 互斥（另一轮在跑则退出 0）；当天（UTC）已成功就跳过；
+  `free-arm-boot-<YYYYMMDD>-<HHMMSSZ>` 当天已有则复用，不重复创建。
+- **边界**：创建最多 3 次（30/120/300 s 退避），等 `AVAILABLE` 上限 `OCI_BACKUP_MAX_WAIT`（默认 21600 s）；
+  `AVAILABLE + 进行中 ≥ 5` 直接退出 3 并提示人工删一份，不自动删非本轮产物。
+- **退出码**：0 成功/另一轮在跑/今天已备份；1 OCI 调用失败（权限、网络、等不到 AVAILABLE）；2 参数或环境错误；
+  3 免费槽位已满；4 备份没到 `AVAILABLE`。状态目录默认 `~/.local/state/free-arm-backup/`
+  （`last-success` 成功标记、`last-error` 最后一次 CLI stderr、`last-plan` 待删除清单）。
+- **前置条件（本仓库不做）**：动态组 `yorches-t7-backup` 目前只有对象存储权限。实例主体要读写卷备份，需在 OCI
+  加 policy：`Allow dynamic-group yorches-t7-backup to inspect volumes in tenancy` +
+  `… to use boot-volume-backups in tenancy` + `… to manage boot-volume-backups in tenancy`
+  （`manage` 才含 delete，`inspect volumes` 是 list 的伴生要求）。
+- **周期由主人另建**：脚本只跑一次，不装 timer、不建 automation。
+- **两条语义**：备份是 crash-consistent（应用一致性仍靠 `backup.sh` 与 t7 的 `pg_dump`）；
+  滚动删掉最老那份 FULL 会让紧随的增量被「提升」成全量（体积/耗时变大，每周一次可接受，别为省体积手工删全量）。
+  手工建的基线也会按创建时间一起轮转。
+
 ## 账户状态（2026-11-16 实测）
 
 | 项 | 值 |
@@ -240,5 +272,6 @@ Oracle 官方数字（`Always Free Resources` 页，2026-11-16 抓取）：
 | `.gitignore` | 只对本目录忽略 `*.pem` |
 | `login.sh` | 会话登录：起授权打印链接 / 粘回调地址 / 打印到期时间 |
 | `backup.sh` | 状态备份：Orca 状态 + 密钥 + 系统配置 + 各 pg 库，zstd 打包、可选 gpg 加密 |
+| `boot-backup.sh` | 引导卷滚动备份：实例主体建 INCREMENTAL 卷备份，只删该卷旧 AVAILABLE 到 KEEP（默认 2） |
 
 脚本按需新增（如清单、桶巡检），单文件用法写脚本头部注释，不预先建空目录。
