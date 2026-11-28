@@ -58,6 +58,15 @@ missing_protections() {
 
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
+# 今天（UTC）创建、还可能复用的备份 id；没有则输出空。用于重复运行时不重复建。
+# TERMINATED/TERMINATING/FAULTY 不复用：删掉的旧份会在列表里留一阵，复用它只会空等一轮。
+today_id() {
+    jq -r --arg p "free-arm-boot-$TODAY" \
+        '[ .data[] | select((."display-name" // "") | startswith($p))
+                   | select(."lifecycle-state" | IN("AVAILABLE", "CREATING", "REQUEST_RECEIVED")) ]
+         | sort_by(."time-created") | last | .id // empty' <<<"${1:-}"
+}
+
 self_test() {
     local fx got rc
     command -v jq >/dev/null || { echo '错误：缺 jq' >&2; exit 2; }
@@ -90,13 +99,23 @@ self_test() {
     [[ -z $got ]] || fail "已存在的保护项不该报缺（得到：$got）"
     got=$(printf '%s' "$fx" | { PROTECTED_IDS='b-nope, b-oldest'; PROTECTED_NAMES=typo; missing_protections; } | tr '\n' ' ')
     [[ $got == 'id b-nope name typo ' ]] || fail "对不上的保护项应被列出（得到：$got）"
+    # 今天已删掉的备份（TERMINATED）不能被当成“今天已有备份”复用，否则当天再也建不出新的
+    fx_today='{"data":[
+      {"id":"t-dead","display-name":"free-arm-boot-20261128-010000Z","time-created":"2026-11-28T01:00:00Z","lifecycle-state":"TERMINATED"},
+      {"id":"t-live","display-name":"free-arm-boot-20261128-020000Z","time-created":"2026-11-28T02:00:00Z","lifecycle-state":"CREATING"},
+      {"id":"t-faulty","display-name":"free-arm-boot-20261128-030000Z","time-created":"2026-11-28T03:00:00Z","lifecycle-state":"FAULTY"}
+    ]}'
+    got=$({ TODAY=20261128; today_id "$fx_today"; })
+    [[ $got == t-live ]] || fail "today_id 应只复用未死的备份（得到：${got:-空}）"
+    got=$({ TODAY=20261128; today_id '{"data":[{"id":"t-dead","display-name":"free-arm-boot-20261128-010000Z","time-created":"2026-11-28T01:00:00Z","lifecycle-state":"TERMINATED"}]}'; })
+    [[ -z $got ]] || fail "只有 TERMINATED 时 today_id 应输出空（得到：$got）"
     # 参数校验必须在任何 OCI 调用之前（本机无凭据也要能跑）
     "$0" --keep 0 >/dev/null 2>&1; rc=$?
     [[ $rc == 2 ]] || fail "--keep 0 应退出 2（实际 $rc）"
     "$0" --compartment ocid1.compartment.oc1..example >/dev/null 2>&1; rc=$?
     [[ $rc == 2 ]] || fail "缺 --boot-volume 应退出 2（实际 $rc）"
     grep -q 'ocid1\.bootvolume\.' "$0" && fail '脚本里不该出现硬编码引导卷 OCID'
-    info 'self-test ok：保留排序、AVAILABLE 过滤、保护项、参数校验'
+    info 'self-test ok：保留排序、AVAILABLE 过滤、保护项、当天复用、参数校验'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -135,12 +154,6 @@ list_backups() {
         --all --output json
 }
 
-# 今天（UTC）创建的备份 id；没有则输出空。用于重复运行时不重复建。
-today_id() {
-    jq -r --arg p "free-arm-boot-$TODAY" \
-        '[ .data[] | select((."display-name" // "") | startswith($p)) ]
-         | sort_by(."time-created") | last | .id // empty' <<<"${1:-}"
-}
 
 create_backup() {  # stdout: 新备份 id；失败非 0，stderr 落 $STATE/last-error
     oci bv boot-volume-backup create --boot-volume-id "$BOOT_VOLUME" --type INCREMENTAL \

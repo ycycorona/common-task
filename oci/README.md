@@ -98,7 +98,7 @@ oci/boot-backup.sh --compartment <tenancy-ocid> --boot-volume <boot-volume-ocid>
 - **先建后删**：新份到 `AVAILABLE` 之后才删旧；`CREATING`/`REQUEST_RECEIVED`/`FAULTY` 既不计入保留位、
   也永不删除（OCI 在备份进行中也不允许删卷）。任何失败都不删旧份、不写 marker。
 - **幂等与并发**：`flock -n` 互斥（另一轮在跑则退出 0）；当天（UTC）已成功就跳过；
-  `free-arm-boot-<YYYYMMDD>-<HHMMSSZ>` 当天已有则复用，不重复创建。
+  `free-arm-boot-<YYYYMMDD>-<HHMMSSZ>` 当天已有则复用，不重复创建（`TERMINATED`/`TERMINATING`/`FAULTY` 不复用）。
 - **边界**：创建最多 3 次（30/120/300 s 退避），等 `AVAILABLE` 上限 `OCI_BACKUP_MAX_WAIT`（默认 21600 s）；
   `AVAILABLE + 进行中 ≥ 5` 直接退出 3 并提示人工删一份，不自动删非本轮产物。
 - **退出码**：0 成功/另一轮在跑/今天已备份；1 OCI 调用失败（权限、网络、等不到 AVAILABLE）；2 参数或环境错误；
