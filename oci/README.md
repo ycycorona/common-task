@@ -85,7 +85,13 @@ oci os bucket list -ns axh5gtcz4wbl -c <tenancy-ocid> --output table
 oci/boot-backup.sh --self-test                                    # 不碰 OCI：校验参数与保留排序
 oci/boot-backup.sh --compartment <tenancy-ocid> --boot-volume <boot-volume-ocid>   # 默认 KEEP=2
 # 也可用环境变量：OCI_BACKUP_COMPARTMENT / OCI_BACKUP_BOOT_VOLUME / KEEP / OCI_BACKUP_STATE_DIR / OCI_BACKUP_MAX_WAIT
+# 手工基线永久保留：OCI_BACKUP_PROTECTED_IDS=<备份ocid,...> OCI_BACKUP_PROTECTED_NAMES=<display-name,...>
 ```
+
+- **保护基线（2026-11-28 定）**：`OCI_BACKUP_PROTECTED_IDS` / `OCI_BACKUP_PROTECTED_NAMES` 逗号分隔（允许空格，
+  名称按 `display-name` 全等），命中的备份永不进删除清单，也不占 `KEEP` 名额——`KEEP=2` 只数**非保护**的
+  `AVAILABLE`。保护 1 个基线 + `KEEP=2` 就是 1+2=3 个槽位（上限 5）。保护项拼错（对不上任何备份 id/名称）
+  直接退出 2 且不建不删，不让基线因为一个 typo 被当成旧份轮转掉。
 
 - **OCID 不进仓库**：compartment（本机就是 tenancy）与引导卷 OCID 每次由参数或环境变量给，缺任一项退出 2；
   凭据固定 `OCI_CLI_AUTH=instance_principal`（IMDS，不用 60 分钟就过期的会话 token）。
@@ -105,7 +111,7 @@ oci/boot-backup.sh --compartment <tenancy-ocid> --boot-volume <boot-volume-ocid>
 - **周期由主人另建**：脚本只跑一次，不装 timer、不建 automation。
 - **两条语义**：备份是 crash-consistent（应用一致性仍靠 `backup.sh` 与 t7 的 `pg_dump`）；
   滚动删掉最老那份 FULL 会让紧随的增量被「提升」成全量（体积/耗时变大，每周一次可接受，别为省体积手工删全量）。
-  手工建的基线也会按创建时间一起轮转。
+  手工建的基线默认也会按创建时间一起轮转，要永久保留就写进 `OCI_BACKUP_PROTECTED_IDS`/`OCI_BACKUP_PROTECTED_NAMES`。
 
 ## 账户状态（2026-11-16 实测）
 

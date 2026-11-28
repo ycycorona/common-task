@@ -3,6 +3,7 @@
 # 用法：oci/boot-backup.sh --compartment <ocid> --boot-volume <ocid> [--keep N] [--state-dir DIR]
 #       oci/boot-backup.sh --self-test     # 不碰 OCI：校验参数与保留排序
 # 配置：参数优先；也可用 OCI_BACKUP_COMPARTMENT / OCI_BACKUP_BOOT_VOLUME / KEEP（默认 2）/ OCI_BACKUP_STATE_DIR。
+#       保护项（永不删，且不占 KEEP）：OCI_BACKUP_PROTECTED_IDS / OCI_BACKUP_PROTECTED_NAMES，逗号分隔，名称按 display-name 全等匹配。
 #       tenancy(compartment) 与引导卷 OCID 一律不写进仓库；凭据只走 IMDS 实例主体（会话 token 1 h 就过期）。
 # 退出码：0 成功 / 另一轮在跑 / 今天已成功；1 OCI 调用失败；2 参数或环境错误；3 免费槽位已满（5）；4 备份未 AVAILABLE。
 # 依赖：oci CLI、jq。IAM 需 inspect volumes + manage boot-volume-backups（见 README）。
@@ -13,6 +14,8 @@ STATE=${OCI_BACKUP_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/free-arm-bac
 COMPARTMENT=${OCI_BACKUP_COMPARTMENT:-}
 BOOT_VOLUME=${OCI_BACKUP_BOOT_VOLUME:-}
 MAX_WAIT=${OCI_BACKUP_MAX_WAIT:-21600}   # 等 AVAILABLE 的上限（秒），6 h
+PROTECTED_IDS=${OCI_BACKUP_PROTECTED_IDS:-}
+PROTECTED_NAMES=${OCI_BACKUP_PROTECTED_NAMES:-}
 FREE_SLOTS=5
 RETRIES=3
 MODE=run
@@ -23,12 +26,33 @@ info() { printf '%s\n' "$*"; }
 
 # 纯函数：把 `boot-volume-backup list --output json` 的 data 按 time-created 从新到旧排，
 # 输出超出 KEEP 份的旧备份 id。只认 AVAILABLE —— CREATING/REQUEST_RECEIVED/FAULTY 永不进清单。
+# 保护项（id 或 display-name 命中）先摘掉，再数 KEEP，所以 KEEP 只作用于非保护的 AVAILABLE。
 plan_deletions() {
-    jq -r --argjson keep "$KEEP" '
-        [ .data[] | select(."lifecycle-state" == "AVAILABLE") ]
+    jq -r --argjson keep "$KEEP" --arg ids "$PROTECTED_IDS" --arg names "$PROTECTED_NAMES" '
+        def csv: split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""));
+        ($ids | csv) as $pids
+        | ($names | csv) as $pnames
+        | [ .data[] | select(."lifecycle-state" == "AVAILABLE")
+            | select(.id as $i | ($pids | index($i)) == null)
+            | select((."display-name" // "") as $n | ($pnames | index($n)) == null) ]
         | sort_by(."time-created") | reverse
         | .[$keep:]
         | .[].id
+    '
+}
+
+# 纯函数：列出对不上任何备份（id 或 display-name）的保护项。对不上就停，避免拼错名字后基线被当成旧份删掉。
+missing_protections() {
+    jq -r --arg ids "$PROTECTED_IDS" --arg names "$PROTECTED_NAMES" '
+        def csv: split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""));
+        .data as $d
+        | ($ids | csv) as $pids
+        | ($names | csv) as $pnames
+        | [ $d[].id ] as $all_ids
+        | [ $d[] | ."display-name" // "" ] as $all_names
+        | ([ $pids[] | . as $p | select(($all_ids | index($p)) == null) | "id " + $p ]
+           + [ $pnames[] | . as $p | select(($all_names | index($p)) == null) | "name " + $p ])
+        | .[]
     '
 }
 
@@ -38,11 +62,11 @@ self_test() {
     local fx got rc
     command -v jq >/dev/null || { echo '错误：缺 jq' >&2; exit 2; }
     fx='{"data":[
-      {"id":"b-oldest","time-created":"2026-11-01T00:00:00Z","lifecycle-state":"AVAILABLE"},
-      {"id":"b-faulty","time-created":"2026-11-09T00:00:00Z","lifecycle-state":"FAULTY"},
-      {"id":"b-older","time-created":"2026-11-08T00:00:00Z","lifecycle-state":"AVAILABLE"},
-      {"id":"b-creating","time-created":"2026-11-10T00:00:00Z","lifecycle-state":"CREATING"},
-      {"id":"b-newest","time-created":"2026-11-15T00:00:00Z","lifecycle-state":"AVAILABLE"}
+      {"id":"b-oldest","display-name":"baseline","time-created":"2026-11-01T00:00:00Z","lifecycle-state":"AVAILABLE"},
+      {"id":"b-faulty","display-name":"f","time-created":"2026-11-09T00:00:00Z","lifecycle-state":"FAULTY"},
+      {"id":"b-older","display-name":"free-arm-boot-older","time-created":"2026-11-08T00:00:00Z","lifecycle-state":"AVAILABLE"},
+      {"id":"b-creating","display-name":"c","time-created":"2026-11-10T00:00:00Z","lifecycle-state":"CREATING"},
+      {"id":"b-newest","display-name":"free-arm-boot-newest","time-created":"2026-11-15T00:00:00Z","lifecycle-state":"AVAILABLE"}
     ]}'
     # 每个用例在管道的子 shell 里改 KEEP，避免泄漏到后面的用例
     got=$(printf '%s' "$fx" | { KEEP=2; plan_deletions; })
@@ -53,13 +77,26 @@ self_test() {
     [[ $got == 'b-older b-oldest ' ]] || fail "KEEP=1 应按创建时间删 b-older、b-oldest（得到：$got）"
     got=$(printf '%s' "$fx" | { KEEP=2; plan_deletions; } | grep -cE 'faulty|creating')
     [[ $got == 0 ]] || fail '非 AVAILABLE 的备份进了删除清单'
+    # 保护项：不删、且不占 KEEP 名额（KEEP=2 时两个非保护 AVAILABLE 正好留下）
+    got=$(printf '%s' "$fx" | { KEEP=2; PROTECTED_IDS=b-oldest; plan_deletions; })
+    [[ -z $got ]] || fail "保护 id 时 KEEP=2 不该删任何（得到：$got）"
+    got=$(printf '%s' "$fx" | { KEEP=1; PROTECTED_IDS=' b-oldest , '; plan_deletions; } | tr '\n' ' ')
+    [[ $got == 'b-older ' ]] || fail "保护 id（带空格）时 KEEP=1 只该删 b-older（得到：$got）"
+    got=$(printf '%s' "$fx" | { KEEP=1; PROTECTED_NAMES=free-arm-boot-older; plan_deletions; } | tr '\n' ' ')
+    [[ $got == 'b-oldest ' ]] || fail "保护 display-name 时 KEEP=1 只该删 b-oldest（得到：$got）"
+    got=$(printf '%s' "$fx" | { KEEP=1; PROTECTED_IDS=b-oldest; PROTECTED_NAMES=free-arm-boot-older; plan_deletions; })
+    [[ -z $got ]] || fail "两个都保护时 KEEP=1 不该删任何（得到：$got）"
+    got=$(printf '%s' "$fx" | { PROTECTED_IDS=b-oldest; PROTECTED_NAMES=free-arm-boot-older; missing_protections; })
+    [[ -z $got ]] || fail "已存在的保护项不该报缺（得到：$got）"
+    got=$(printf '%s' "$fx" | { PROTECTED_IDS='b-nope, b-oldest'; PROTECTED_NAMES=typo; missing_protections; } | tr '\n' ' ')
+    [[ $got == 'id b-nope name typo ' ]] || fail "对不上的保护项应被列出（得到：$got）"
     # 参数校验必须在任何 OCI 调用之前（本机无凭据也要能跑）
     "$0" --keep 0 >/dev/null 2>&1; rc=$?
     [[ $rc == 2 ]] || fail "--keep 0 应退出 2（实际 $rc）"
     "$0" --compartment ocid1.compartment.oc1..example >/dev/null 2>&1; rc=$?
     [[ $rc == 2 ]] || fail "缺 --boot-volume 应退出 2（实际 $rc）"
     grep -q 'ocid1\.bootvolume\.' "$0" && fail '脚本里不该出现硬编码引导卷 OCID'
-    info 'self-test ok：保留排序、AVAILABLE 过滤、参数校验'
+    info 'self-test ok：保留排序、AVAILABLE 过滤、保护项、参数校验'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -123,6 +160,11 @@ avail=$(jq -r '[ .data[] | select(."lifecycle-state" == "AVAILABLE") ] | length'
 inflight=$(jq -r '[ .data[] | select(."lifecycle-state" == "CREATING" or ."lifecycle-state" == "REQUEST_RECEIVED") ] | length' <<<"$json")
 [[ $avail =~ ^[0-9]+$ && $inflight =~ ^[0-9]+$ ]] || die 1 '解析卷备份列表失败'
 info "现状：AVAILABLE $avail 份，进行中 $inflight 份（KEEP=$KEEP，免费槽位 $FREE_SLOTS）"
+if [[ -n $PROTECTED_IDS$PROTECTED_NAMES ]]; then
+    info "保护（永不删、不占 KEEP）：ids=[$PROTECTED_IDS] names=[$PROTECTED_NAMES]"
+    missing=$(missing_protections <<<"$json")
+    [[ -z $missing ]] || die 2 "保护项在本卷备份列表里对不上：$(tr '\n' ' ' <<<"$missing")（查 OCI_BACKUP_PROTECTED_IDS/NAMES 拼写；本轮不建不删）"
+fi
 
 # 2) 免费槽位（按个数，boot+block 合计）满了就停：不建、也不删别人的备份
 if (( avail + inflight >= FREE_SLOTS )); then
