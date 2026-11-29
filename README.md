@@ -42,6 +42,7 @@ pip install -r requirements.txt
 | `portal/` | 个人开发门户站（free-arm 上的 Homepage 配置：机器与服务入口、状态灯、平台深链） |
 | `ai-compact/` | AI Agent 自动压缩阈值的探测与设置 |
 | `agent-sessions/` | 按路径列出 Agent 会话与上下文用量（claude / pi / codex，零依赖） |
+| `agent-scratch-gc/` | 按 Orca Dispatch 状态回收 `~/.cache/agent-scratch`（默认 dry-run，零依赖） |
 | `agy-refresh/` | Antigravity (agy) 账号与进程状态检查及切号刷新（本机/SSH 远端，零依赖） |
 | [`oci/`](oci/README.md) | Oracle Cloud 账户与资源治理（实例、VCN、块存储、Object Storage 桶；凭据在 `~/.oci`，不入库） |
 | `archives/` | 一次性/归档任务（荷兰超市宣传册等） |
@@ -287,6 +288,13 @@ python3 ai-compact/ai_compact.py verify -a codex --expect 300000
     变化时发（去抖靠本地状态文件）。部署在监控宿主 `/opt/komari-alert/`，配 `komari-alert.timer` 每 5 分钟跑一次；
     邮件频道复用现成的 `/opt/mdp/.env.push`（`PUSH_SMTP_*` / `PUSH_TO`），不另存口令。
     `--dry-run` 只打印不发，自检 `python3 monitoring/test_komari_alert.py`。
+-   **`agent-scratch-gc/agent_scratch_gc.py`**：按 Orca Dispatch 状态回收 `~/.cache/agent-scratch`。
+    默认 dry-run，`--apply` 才删；只删“orchestration.db 里已 settled（succeeded/failed/stopped/abandoned）
+    且落定 ≥`--age-days`（默认 4）天、目录内容也不新于该阈值、无进程 cwd/fd/mmap 引用”的
+    `<root>/<repo>/<scope>/ctx_<12hex>` 目录；`agent-runs/`（dashboard、t7 依赖）与非 Dispatch 目录
+    一律跳过并写原因。单实例 flock 锁，删除中途失败即退出不再继续；报告给出候选/跳过/实际删除、
+    按块计的独占可回收、硬链接共享部分与 df 前后。说明见 `agent-scratch-gc/README.md`，
+    自检 `python3 agent-scratch-gc/test_agent_scratch_gc.py`。
 -   **`zed-defaults/zeddefaults.swift`**：把 macOS 默认程序从 VS Code 换成 Zed，
     `zeddefaults selftest|snapshot|apply|revert|list`，说明见 `zed-defaults/README.md`。
 
