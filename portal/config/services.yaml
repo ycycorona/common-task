@@ -58,6 +58,15 @@
         href: http://100.118.249.69:6768/
         description: grace-laptop · Orca Web IDE
         ping: http://100.118.249.69:6768/
+    - 交易驾驶舱:
+        icon: mdi-chart-timeline-variant
+        href: http://100.126.255.75:18088/
+        description: free-arm · y-trade-cockpit SPY 期权驾驶舱（IBKR 只读）
+        ping: http://100.126.255.75:18088/
+    - IB Gateway 重登（noVNC）:
+        icon: mdi-login-variant
+        href: http://100.126.255.75:6080/
+        description: free-arm · IB Gateway 登录界面，2FA 重登用
     - Orca 桌面（VNC）:
         icon: mdi-monitor
         href: vnc://100.126.255.75:5900
