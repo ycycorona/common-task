@@ -102,6 +102,10 @@
         icon: mdi-lan
         href: /host-ports/index.html
         description: free-arm 本机监听端口与服务快照（每分钟更新）
+    - bwg-us 出口代理:
+        icon: mdi-lan-connect
+        href: socks5://100.92.121.96:10808
+        description: 搬瓦工美西出口 · SOCKS5 :10808 / HTTP :10809 · 仅 Tailscale · 需账号密码（不在本页）
 
 - Farm PC 算力:
     - 算力服务总览:
