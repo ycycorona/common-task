@@ -145,7 +145,7 @@
     - grace-laptop:
         icon: mdi-laptop
         href: ssh://100.118.249.69
-        description: Win11 · Grace 笔记本
+        description: Win11 · Grace 笔记本 · 备用通道 free-arm 别名 grace-frp（经 vps_gem frp 转发，不依赖 Grace 侧 Tailscale）
     - bwg-us:
         icon: mdi-cloud-outline
         href: ssh://root@100.92.121.96:28010
@@ -153,7 +153,7 @@
     - vps_gem:
         icon: mdi-server-network-outline
         href: ssh://100.75.252.49
-        description: 德国 VPS · Komari 监控 / rigledger 宿主 · free-arm 别名 vps_gem · sshd :22（仅 Tailscale）
+        description: 德国 VPS · Komari 监控 / rigledger 宿主 · free-arm 别名 vps_gem · sshd :22（仅 Tailscale）· frps :7000（公网控制口）→ grace-laptop SSH 仅回环 127.0.0.1:2222
     - vps_jp:
         icon: mdi-server-network-outline
         href: ssh://root@100.84.228.71:28010
