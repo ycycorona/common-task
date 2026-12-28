@@ -43,6 +43,7 @@ pip install -r requirements.txt
 | `ai-compact/` | AI Agent 自动压缩阈值的探测与设置 |
 | `agent-sessions/` | 按路径列出 Agent 会话与上下文用量（claude / pi / codex，零依赖） |
 | `agent-scratch-gc/` | 按 Orca Dispatch 状态回收 `~/.cache/agent-scratch`（默认 dry-run，零依赖） |
+| `disk-gc/` | Linux 宿主机每周安全磁盘清理与低噪音巡检（`/tmp`/Docker/npm/工具旧版/snap，零依赖） |
 | `agy-refresh/` | Antigravity (agy) 账号与进程状态检查及切号刷新（本机/SSH 远端，零依赖） |
 | [`oci/`](oci/README.md) | Oracle Cloud 账户与资源治理（实例、VCN、块存储、Object Storage 桶；凭据在 `~/.oci`，不入库） |
 | `archives/` | 一次性/归档任务（荷兰超市宣传册等） |
@@ -295,6 +296,12 @@ python3 ai-compact/ai_compact.py verify -a codex --expect 300000
     一律跳过并写原因。单实例 flock 锁，删除中途失败即退出不再继续；报告给出候选/跳过/实际删除、
     按块计的独占可回收、硬链接共享部分与 df 前后。说明见 `agent-scratch-gc/README.md`，
     自检 `python3 agent-scratch-gc/test_agent_scratch_gc.py`。
+-   **`disk-gc/disk_gc.py`**：Linux 宿主机每周安全磁盘清理与低噪音健康巡检（零依赖）。
+    `gc` 子命令默认 dry-run，`--apply` 清理 `/tmp` 与 `~/tmp`（>7 天且排除活跃进程与系统前缀）、
+    Docker 构建缓存/过期退出容器/dangling 镜像、`npm` 缓存、`vscode-server` 与 `ms-playwright` 旧版本及
+    `disabled` snap，输出 JSON 报告；`check` 子命令供 Orca `--precheck` 使用（根分区 ≥75%、timer/service
+    异常或报告过期/失败时退 0 触发告警，正常退 1 跳过）。说明见 `disk-gc/README.md`，
+    自检 `python3 disk-gc/test_disk_gc.py`。
 -   **`zed-defaults/zeddefaults.swift`**：把 macOS 默认程序从 VS Code 换成 Zed，
     `zeddefaults selftest|snapshot|apply|revert|list`，说明见 `zed-defaults/README.md`。
 
