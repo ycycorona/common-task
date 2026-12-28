@@ -33,7 +33,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 VERSION = 1
 GIB = 1024.0**3
@@ -250,6 +250,31 @@ def collect_lsof_active_entries(root: Path, use_sudo: bool = True) -> set[str]:
     return active
 
 
+def rmtree_owned(root: Path, owner_uid: int) -> None:
+    """Remove a directory tree, adding owner write bits on read-only owned dirs."""
+    root_resolved = root.resolve()
+
+    def _handle_exc(func: Callable[[Any], Any], path_str: str, exc: BaseException) -> None:
+        if not isinstance(exc, PermissionError):
+            raise exc
+        target = Path(path_str)
+        # Restore write permission on parent dir (within root) and target itself if owned by owner_uid
+        for candidate in (target.parent, target):
+            try:
+                cand_resolved = candidate.resolve()
+                if cand_resolved != root_resolved and root_resolved not in cand_resolved.parents:
+                    continue
+                st = os.lstat(candidate)
+                if st.st_uid == owner_uid and not stat.S_ISLNK(st.st_mode):
+                    extra = 0o700 if stat.S_ISDIR(st.st_mode) else 0o600
+                    os.chmod(candidate, stat.S_IMODE(st.st_mode) | extra)
+            except OSError:
+                pass
+        func(path_str)
+
+    shutil.rmtree(root, onexc=_handle_exc)
+
+
 def clean_tmp_dir(
     root: Path,
     *,
@@ -315,7 +340,7 @@ def clean_tmp_dir(
         if apply:
             try:
                 if stat.S_ISDIR(st.st_mode):
-                    shutil.rmtree(full)
+                    rmtree_owned(full, target_uid)
                 else:
                     full.unlink()
                 step.deleted += 1

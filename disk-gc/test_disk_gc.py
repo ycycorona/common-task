@@ -36,6 +36,20 @@ def test_tmp_cleanup_and_guards() -> None:
         set_mtime(old_dir / "a.txt", 9, now)
         set_mtime(old_dir, 9, now)
 
+        # Read-only directory owned by current user must still be removable
+        ro_dir = tmp / "ro_review_dir"
+        ro_dir.mkdir()
+        ro_sub = ro_dir / "sub"
+        ro_sub.mkdir()
+        ro_file = ro_sub / "frozen.py"
+        ro_file.write_text("print(1)\n", encoding="utf-8")
+        set_mtime(ro_file, 10, now)
+        set_mtime(ro_sub, 10, now)
+        set_mtime(ro_dir, 10, now)
+        os.chmod(ro_file, 0o444)
+        os.chmod(ro_sub, 0o555)
+        os.chmod(ro_dir, 0o555)
+
         # Directory with old top-level mtime but recent inner file must be skipped
         mixed_dir = tmp / "mixed_dir"
         mixed_dir.mkdir()
@@ -66,11 +80,11 @@ def test_tmp_cleanup_and_guards() -> None:
             active_finder=lambda _r: {"in_use_dir"},
         )
         assert dry.ok, dry.errors
-        assert dry.candidates == 2, f"expected 2 candidates, got {dry.candidates}"
+        assert dry.candidates == 3, f"expected 3 candidates, got {dry.candidates}"
         assert dry.deleted == 0
-        assert old_file.exists() and old_dir.exists()
+        assert old_file.exists() and old_dir.exists() and ro_dir.exists()
 
-        # Apply deletes only the 2 safe old entries
+        # Apply deletes only the 3 safe old entries (including read-only owned dir)
         applied = disk_gc.clean_tmp_dir(
             tmp,
             age_days=7,
@@ -79,9 +93,10 @@ def test_tmp_cleanup_and_guards() -> None:
             active_finder=lambda _r: {"in_use_dir"},
         )
         assert applied.ok, applied.errors
-        assert applied.deleted == 2, f"expected 2 deleted, got {applied.deleted}"
+        assert applied.deleted == 3, f"expected 3 deleted, got {applied.deleted}"
         assert not old_file.exists()
         assert not old_dir.exists()
+        assert not ro_dir.exists()
         assert mixed_dir.exists()
         assert prot_dir.exists()
         assert dot_file.exists()
